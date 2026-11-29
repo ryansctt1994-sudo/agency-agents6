@@ -46,10 +46,15 @@ jobs:
             echo "$FILES"
           fi
 
+      - name: Install PyYAML
+        if: steps.changed.outputs.files != ''
+        run: python3 -m pip install --quiet pyyaml
+
       - name: Run agent linter
         if: steps.changed.outputs.files != ''
         env:
           CHANGED_FILES: ${{ steps.changed.outputs.files }}
+          LINT_REQUIRE_YAML: "1"
         run: |
           chmod +x scripts/lint-agents.sh
           ./scripts/lint-agents.sh $CHANGED_FILES
