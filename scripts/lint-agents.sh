@@ -35,6 +35,32 @@ RECOMMENDED_SECTIONS=("Identity" "Core Mission" "Critical Rules")
 errors=0
 warnings=0
 
+# YAML parsing needs python3 + PyYAML. Set LINT_REQUIRE_YAML=1 (as CI does) to make
+# its absence an error instead of a skipped check.
+yaml_available=0
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' 2>/dev/null; then
+  yaml_available=1
+elif [[ "${LINT_REQUIRE_YAML:-0}" == "1" ]]; then
+  echo "ERROR python3 with PyYAML is required (LINT_REQUIRE_YAML=1) but not available"
+  exit 1
+else
+  echo "WARN  python3 + PyYAML not available; skipping YAML parse check"
+  warnings=$((warnings + 1))
+fi
+
+# Prints a one-line parse error and exits non-zero if stdin is not a YAML mapping.
+YAML_CHECK='
+import sys, yaml
+try:
+    data = yaml.safe_load(sys.stdin.read())
+except yaml.YAMLError as e:
+    mark = getattr(e, "problem_mark", None)
+    msg = getattr(e, "problem", None) or str(e).splitlines()[0]
+    sys.exit(msg + (f" (file line {mark.line + 2})" if mark else ""))
+if not isinstance(data, dict):
+    sys.exit("frontmatter is not a YAML mapping")
+'
+
 lint_file() {
   local file="$1"
 
@@ -63,7 +89,17 @@ lint_file() {
     return
   fi
 
-  # 2. Check required frontmatter fields
+  # 2a. Frontmatter must be valid YAML. The field check below only greps for
+  #     "key:" prefixes, so it cannot catch e.g. an unquoted ": " inside a value.
+  if [[ $yaml_available -eq 1 ]]; then
+    local yaml_err
+    if ! yaml_err=$(printf '%s\n' "$frontmatter" | python3 -c "$YAML_CHECK" 2>&1); then
+      echo "ERROR $file: invalid YAML frontmatter: ${yaml_err}"
+      errors=$((errors + 1))
+    fi
+  fi
+
+  # 2b. Check required frontmatter fields
   for field in "${REQUIRED_FRONTMATTER[@]}"; do
     if ! echo "$frontmatter" | grep -qE "^${field}:"; then
       echo "ERROR $file: missing frontmatter field '${field}'"
